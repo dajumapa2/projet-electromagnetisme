@@ -65,7 +65,7 @@ def tracer_modele_ideal():
     fig, ax = plt.subplots(figsize=(8.4, 4.2))
     niveaux = np.linspace(5, 45, 9)
     cs = ax.contour(grille_x * 1e2, grille_y * 1e2, V, levels=niveaux, colors="steelblue", linewidths=1.3)
-    ax.clabel(cs, inline=True, fontsize=8, fmt="%.0f")
+    ax.clabel(cs, inline=True, fontsize=8, fmt=lambda x: f"{x:.0f} V")
     ax.plot([-L_vis/2*1e2, L_vis/2*1e2], [0, 0], "k-", lw=3)
     ax.plot([-L_vis/2*1e2, L_vis/2*1e2], [d_vis*1e2, d_vis*1e2], "k-", lw=3)
     ax.set_xlabel("x (cm)")
@@ -98,7 +98,7 @@ def calculer_champ_potentiel_charges(N=60, Lx=2.0, Ly=1.2, Nx=200, Ny=140):
     """
     Plaques modélisées par N charges linéiques égales (superposition 2D).
     Géométrie en unités arbitraires pour une visualisation claire des effets de bord.
-    Normalisé pour que ΔV entre centres des plaques ≈ tension (paramètre réel).
+    Le potentiel est recalé pour que V ≈ tension près de la plaque + et V ≈ 0 près de la plaque −.
     """
     x = np.linspace(0, Lx, Nx)
     y = np.linspace(0, Ly, Ny)
@@ -132,14 +132,16 @@ def calculer_champ_potentiel_charges(N=60, Lx=2.0, Ly=1.2, Nx=200, Ny=140):
         Ex += lambda_minus * (X - xc) / r2
         Ey += lambda_minus * (Y - y_top) / r2
 
-    # Normalisation sur la différence de potentiel entre les plaques (utilise tension réelle)
+    # Recalage du potentiel : V ≈ tension près plaque +, V ≈ 0 près plaque −
     idx_x_mid = np.argmin(np.abs(x - (x_start + x_end) / 2))
     idx_y_bot = np.argmin(np.abs(y - (y_bottom + 0.01)))
     idx_y_top = np.argmin(np.abs(y - (y_top - 0.01)))
-    dV = V[idx_y_bot, idx_x_mid] - V[idx_y_top, idx_x_mid]
+    V_bot = V[idx_y_bot, idx_x_mid]
+    V_top = V[idx_y_top, idx_x_mid]
+    dV = V_bot - V_top
     if abs(dV) > 1e-12:
         scale = tension / dV
-        V *= scale
+        V = (V - V_top) * scale
         Ex *= scale
         Ey *= scale
 
@@ -159,7 +161,7 @@ def tracer_modele_fini_charges():
         ax.text(x_start + 0.05, y_bottom - 0.03, "Plaque +", ha="left", va="top", fontsize=10)
         ax.text(x_start + 0.05, y_top + 0.03, "Plaque −", ha="left", va="bottom", fontsize=10)
 
-    niveaux = np.linspace(5, 45, 9)
+    niveaux = np.linspace(2, tension - 2, 9)
 
     # Lignes de champ
     fig1, ax1 = plt.subplots(figsize=(8.5, 5.0))
@@ -178,7 +180,7 @@ def tracer_modele_fini_charges():
     # Équipotentielles
     fig2, ax2 = plt.subplots(figsize=(8.5, 5.0))
     cs = ax2.contour(X, Y, V, levels=niveaux, cmap="coolwarm", linewidths=1.2)
-    ax2.clabel(cs, inline=True, fontsize=7, fmt="%.0f")
+    ax2.clabel(cs, inline=True, fontsize=7, fmt=lambda x: f"{x:.0f} V")
     tracer_plaques(ax2)
     ax2.set_xlabel("x (u.a.)")
     ax2.set_ylabel("y (u.a.)")
@@ -193,7 +195,7 @@ def tracer_modele_fini_charges():
     # Superposition
     fig4, ax4 = plt.subplots(figsize=(8.5, 5.2))
     cs4 = ax4.contour(X, Y, V, levels=niveaux, colors="gray", linestyles="--", linewidths=0.9, alpha=0.7)
-    ax4.clabel(cs4, inline=True, fontsize=6, fmt="%.0f")
+    ax4.clabel(cs4, inline=True, fontsize=6, fmt=lambda x: f"{x:.0f} V")
     ax4.streamplot(X, Y, Ex, Ey, color="red", density=1.3, linewidth=0.8, arrowsize=1.05)
     tracer_plaques(ax4)
     ax4.set_xlabel("x (u.a.)")
@@ -207,15 +209,33 @@ def tracer_modele_fini_charges():
     plt.close(fig4)
 
     # Comparaison champ central
+    # Le champ calculé est en V / u.a. ; on le met à l'échelle pour que le centre
+    # corresponde au modèle idéal E = U/d (unités réelles).
     idx_x_mid = np.argmin(np.abs(x - (x_start + x_end) / 2))
     Ey_central = Ey[:, idx_x_mid]
-    E_max = np.nanmax(np.abs(Ey_central))
-    Ey_norm = Ey_central / E_max * E_ideal if E_max > 0 else Ey_central
+    # Valeur au milieu de l'intervalle entre plaques
+    y_mid = (y_bottom + y_top) / 2
+    idx_y_mid = np.argmin(np.abs(y - y_mid))
+    E_centre = Ey_central[idx_y_mid]
+    if abs(E_centre) > 1e-12:
+        Ey_phys = Ey_central * (E_ideal / E_centre)
+    else:
+        Ey_phys = Ey_central
+
+    # Conversion des positions y (u.a.) en millimètres réels
+    # Séparation visuelle y_top - y_bottom correspond à la distance réelle d
+    y_phys_mm = (y - y_bottom) / (y_top - y_bottom) * (distance * 1000)
+    y_bottom_mm = 0.0
+    y_top_mm = distance * 1000
 
     fig3, ax3 = plt.subplots(figsize=(8.0, 4.6))
-    ax3.plot(y, Ey_norm, color="#1f77b4", lw=2.2, label="Champ calculé (charges linéiques)")
-    ax3.axhline(E_ideal, color="#d62728", ls="--", lw=1.8, label=r"Modèle idéal $E=U/d$")
-    ax3.set_xlabel("y (u.a.)")
+    ax3.plot(y_phys_mm, Ey_phys, color="#1f77b4", lw=2.2, label="Champ calculé (charges linéiques)")
+    # Modèle idéal : constant uniquement entre les plaques
+    ax3.plot([y_bottom_mm, y_top_mm], [E_ideal, E_ideal], color="#d62728", ls="--", lw=1.8,
+             label=r"Modèle idéal $E = U/d$ (entre plaques)")
+    ax3.axvline(y_bottom_mm, color="k", ls=":", alpha=0.5)
+    ax3.axvline(y_top_mm, color="k", ls=":", alpha=0.5)
+    ax3.set_xlabel("y (mm) — position entre les plaques")
     ax3.set_ylabel(r"$E_y$ (V/m)")
     ax3.set_title("Comparaison du champ central (charges linéiques)")
     ax3.grid(True, alpha=0.3)

@@ -125,42 +125,61 @@ def tracer_spire(rayon=0.05, courant=5.0, n_segments=180):
     intensite = np.sqrt(Bx**2 + By**2 + Bz**2)
 
     # Intensité
-    plt.figure(figsize=(7, 6))
-    plt.title(f"Intensité |B| – spire R = {rayon*100:.0f} cm, I = {courant} A")
-    plt.pcolormesh(grille_x * 100, grille_z * 100, intensite * 1e6, shading="auto", cmap="inferno")
-    plt.colorbar(label="|B| (µT)")
+    # On limite l'échelle de couleur au 98e percentile pour ne pas être saturé
+    # par les singularités près du fil (sinon tout le reste apparaît noir).
+    intensite_uT = intensite * 1e6
+    vmax = np.percentile(intensite_uT[np.isfinite(intensite_uT)], 98)
+    if vmax < 1:
+        vmax = 1.0
+
+    fig, ax = plt.subplots(figsize=(7, 6))
+    ax.set_title(f"Intensité |B| – spire R = {rayon*100:.0f} cm, I = {courant} A")
+    im = ax.pcolormesh(grille_x * 100, grille_z * 100, intensite_uT,
+                       shading="auto", cmap="inferno", vmin=0, vmax=vmax)
+    fig.colorbar(im, ax=ax, label="|B| (µT)")
     # Spire (projection)
     cercle = plt.Circle((0, 0), rayon * 100, fill=False, color="cyan", linewidth=2)
-    plt.gca().add_patch(cercle)
-    plt.xlabel("x (cm)")
-    plt.ylabel("z (cm)")
-    plt.axis("equal")
-    plt.tight_layout()
-    plt.savefig(os.path.join(figures_dir,"Magnetostatique/spire_intensite.png"), dpi=120, bbox_inches="tight")
-    plt.show()
+    ax.add_patch(cercle)
+    ax.set_xlabel("x (cm)")
+    ax.set_ylabel("z (cm)")
+    ax.set_aspect("equal")
+    fig.tight_layout()
+    fig.savefig(os.path.join(figures_dir, "Magnetostatique/spire_intensite.png"), dpi=120, bbox_inches="tight")
+    plt.close(fig)
 
-    # Lignes de champ (streamplot de Bx, Bz)
-    plt.figure(figsize=(7, 6))
-    plt.title("Lignes de champ magnétique – spire circulaire")
-    # Masquer les valeurs trop proches de la spire pour la lisibilité
-    intensite_plot = intensite.copy()
+    # Lignes de champ (streamplot de Bx, Bz) colorées selon |B|
+    fig, ax = plt.subplots(figsize=(7, 6))
+    ax.set_title("Lignes de champ magnétique – spire circulaire")
+
+    # Masquer le champ trop près de la spire (évite singularité et artefacts)
     dist = np.sqrt(grille_x**2 + grille_z**2)
-    intensite_plot[dist < rayon * 0.15] = np.nan
+    mask = dist < rayon * 0.2
+    Bx_plot = Bx.copy()
+    Bz_plot = Bz.copy()
+    Bx_plot[mask] = 0.0
+    Bz_plot[mask] = 0.0
+    intensite_plot = np.sqrt(Bx_plot**2 + Bz_plot**2) * 1e6
 
-    plt.streamplot(
-        grille_x * 100, grille_z * 100, Bx, Bz,
-        color=intensite_plot * 1e6, cmap="plasma",
-        density=1.4, linewidth=1.0, arrowsize=1.2
+    # Échelle de couleur limitée pour que la variation soit visible
+    # (la plupart des valeurs sont faibles, le max est très localisé près du fil)
+    vmax = 150  # µT
+    intensite_color = np.clip(intensite_plot, 0, vmax)
+
+    strm = ax.streamplot(
+        grille_x * 100, grille_z * 100, Bx_plot, Bz_plot,
+        color=intensite_color, cmap="plasma",
+        density=1.5, linewidth=1.0, arrowsize=1.2
     )
     cercle = plt.Circle((0, 0), rayon * 100, fill=False, color="cyan", linewidth=2.5)
-    plt.gca().add_patch(cercle)
-    plt.xlabel("x (cm)")
-    plt.ylabel("z (cm)")
-    plt.axis("equal")
-    plt.colorbar(label="|B| (µT)")
-    plt.tight_layout()
-    plt.savefig(os.path.join(figures_dir,"Magnetostatique/spire_lignes_champ.png"), dpi=120, bbox_inches="tight")
-    plt.show()
+    ax.add_patch(cercle)
+    ax.set_xlabel("x (cm)")
+    ax.set_ylabel("z (cm)")
+    ax.set_aspect("equal")
+    cbar = fig.colorbar(strm.lines, ax=ax, label="|B| (µT)")
+    cbar.set_ticks([0, 30, 60, 90, 120, 150])
+    fig.tight_layout()
+    fig.savefig(os.path.join(figures_dir, "Magnetostatique/spire_lignes_champ.png"), dpi=120, bbox_inches="tight")
+    plt.close(fig)
 
 
 def B_axe_bobine(z, R, I, N, z_centre):
